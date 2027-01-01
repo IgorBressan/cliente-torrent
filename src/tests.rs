@@ -379,3 +379,12 @@ fn status_da_bandeja() {
     assert_eq!(s.last().unwrap(), "e mais 2");
     assert!(s[4].ends_with('…'));
 }
+
+#[test]
+fn links_copiados() {
+    use crate::ui::magnet_lines;
+    assert_eq!(magnet_lines(" magnet:?xt=a \r\n\r\nMAGNET:?xt=b\n"), ["magnet:?xt=a", "MAGNET:?xt=b"]);
+    for t in ["", "ola", "veja magnet:?xt=a", "magnet:?xt=a\nsenha", "çãçãçãçã"] {
+        assert!(magnet_lines(t).is_empty(), "{t}");
+    }
+}

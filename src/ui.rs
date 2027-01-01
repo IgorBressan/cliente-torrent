@@ -14,7 +14,7 @@ use eframe::egui::{
 use parking_lot::Mutex;
 
 use crate::{
-    startup, tray,
+    magnet, startup, tray,
     engine::{Config, Engine, Imported, Parsed, Phase, Row, parse_magnet, parse_torrent},
     utorrent,
 };
@@ -264,7 +264,7 @@ enum Dialog {
     Add { torrent: Option<Parsed>, magnet: String, name: String, folder: String, wanted: Vec<bool>, start: bool },
     Magnet { text: String },
     Import(ImportState),
-    Settings { config: Config, folder: String, startup: bool },
+    Settings { config: Config, folder: String, startup: bool, links: bool },
     Remove { hashes: Vec<String>, what: String, delete: bool },
     StartOver { hash: String, name: String },
     Info { title: String, text: String },
@@ -457,7 +457,7 @@ impl App {
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             if button(ui, Some(Icon::Gear), "Configurações", false, true, "").clicked() {
                 let config = self.engine().config();
-                self.dialogs.push_back(Dialog::Settings { folder: config.save_path.display().to_string(), startup: startup::enabled(), config });
+                self.dialogs.push_back(Dialog::Settings { folder: config.save_path.display().to_string(), startup: startup::enabled(), links: magnet::enabled(), config });
             }
             if button(ui, Some(Icon::Import), "Importar do uTorrent", false, true, "").clicked() {
                 self.dialogs.push_back(Dialog::Import(ImportState::new()));
@@ -714,35 +714,40 @@ impl App {
                     close = ok || cancel;
                 }
                 Dialog::Import(s) => { busy = s.progress.is_some(); close = self.import_dialog(ui, s, room.y) }
-                Dialog::Settings { config, folder, startup } => {
+                Dialog::Settings { config, folder, startup, links } => {
                     title(ui, "Configurações");
-                    egui::Grid::new("config").num_columns(2).spacing([16.0, 12.0]).show(ui, |ui| {
-                        ui.label("Pasta padrão");
-                        folder_field(ui, folder);
-                        ui.end_row();
-                        for (t, v) in [("Limite de download", &mut config.download_kb), ("Limite de envio", &mut config.upload_kb)] {
-                            ui.label(t);
-                            ui.add(egui::DragValue::new(v).range(0..=4_000_000).speed(16)
-                                .custom_formatter(|n, _| if n == 0.0 { "Sem limite".into() } else { format!("{n} KB/s") })
-                                .custom_parser(|s| s.trim().trim_end_matches("KB/s").trim().parse().ok()));
+                    // Em janelas baixas o miolo rola e os botões continuam à vista.
+                    ScrollArea::vertical().max_height((room.y - 110.0).max(120.0)).show(ui, |ui| {
+                        egui::Grid::new("config").num_columns(2).spacing([16.0, 12.0]).show(ui, |ui| {
+                            ui.label("Pasta padrão");
+                            folder_field(ui, folder);
                             ui.end_row();
-                        }
-                        for (t, v, low) in [("Downloads ao mesmo tempo", &mut config.active_downloads, 1), ("Envios ao mesmo tempo", &mut config.active_seeds, 0)] {
-                            ui.label(t);
-                            ui.add(egui::DragValue::new(v).range(low..=200).speed(0.1));
+                            for (t, v) in [("Limite de download", &mut config.download_kb), ("Limite de envio", &mut config.upload_kb)] {
+                                ui.label(t);
+                                ui.add(egui::DragValue::new(v).range(0..=4_000_000).speed(16)
+                                    .custom_formatter(|n, _| if n == 0.0 { "Sem limite".into() } else { format!("{n} KB/s") })
+                                    .custom_parser(|s| s.trim().trim_end_matches("KB/s").trim().parse().ok()));
+                                ui.end_row();
+                            }
+                            for (t, v, low) in [("Downloads ao mesmo tempo", &mut config.active_downloads, 1), ("Envios ao mesmo tempo", &mut config.active_seeds, 0)] {
+                                ui.label(t);
+                                ui.add(egui::DragValue::new(v).range(low..=200).speed(0.1));
+                                ui.end_row();
+                            }
+                            ui.label("Porta");
+                            ui.add(egui::DragValue::new(&mut config.port).range(1024..=65535).speed(1));
                             ui.end_row();
+                        });
+                        if cfg!(windows) {
+                            ui.checkbox(startup, "Iniciar com o Windows, direto na bandeja");
+                            ui.checkbox(&mut config.tray, "Ao fechar a janela, continuar na bandeja do sistema");
+                            ui.checkbox(links, "Abrir aqui os links magnet clicados no navegador");
+                            ui.checkbox(&mut config.clipboard, "Oferecer os links magnet que eu copiar (Ctrl+C)");
                         }
-                        ui.label("Porta");
-                        ui.add(egui::DragValue::new(&mut config.port).range(1024..=65535).speed(1));
-                        ui.end_row();
+                        ui.checkbox(&mut config.dht, "Procurar fontes pela rede DHT");
+                        ui.checkbox(&mut config.upnp, "Abrir a porta no roteador automaticamente (UPnP)");
+                        ui.label(RichText::new("Clique num número para digitar, ou arraste para mudar. Porta, DHT e UPnP valem na próxima vez que o programa abrir.").color(pal(ui).dim));
                     });
-                    if cfg!(windows) {
-                        ui.checkbox(startup, "Iniciar com o Windows, direto na bandeja");
-                        ui.checkbox(&mut config.tray, "Ao fechar a janela, continuar na bandeja do sistema");
-                    }
-                    ui.checkbox(&mut config.dht, "Procurar fontes pela rede DHT");
-                    ui.checkbox(&mut config.upnp, "Abrir a porta no roteador automaticamente (UPnP)");
-                    ui.label(RichText::new("Clique num número para digitar, ou arraste para mudar. Porta, DHT e UPnP valem na próxima vez que o programa abrir.").color(pal(ui).dim));
                     let (ok, cancel) = footer(ui, "Salvar", None, !folder.trim().is_empty());
                     if ok {
                         config.save_path = folder.trim().into();
@@ -751,6 +756,17 @@ impl App {
                         }
                         if *startup != startup::enabled() && let Err(e) = startup::set(*startup) {
                             self.info("Não consegui mudar o início com o Windows", e.to_string());
+                        }
+                        if *links || magnet::enabled() {
+                            match magnet::set(*links) {
+                                Err(e) => self.info("Não consegui mudar os links magnet", e.to_string()),
+                                Ok(()) if *links && !magnet::is_default() => {
+                                    magnet::choose();
+                                    self.info("Falta um passo no Windows", "O Windows ainda abre os links magnet em outro programa, e só você pode mudar isso. \
+                                        Na tela de aplicativos padrão que abriu, procure por Cliente Torrent (ou por MAGNET) e escolha o Cliente Torrent.".into());
+                                }
+                                Ok(()) => {}
+                            }
                         }
                     }
                     close = ok || cancel;
@@ -953,11 +969,34 @@ impl App {
         self.quitting
     }
 
+    /// Links magnet copiados em outros programas, se o usuário pediu para vigiar.
+    fn copied(&mut self, ctx: &egui::Context) {
+        tray::watch(self.engine().config().clipboard);
+        let mut new = false;
+        for text in tray::take_copied() {
+            for link in magnet_lines(&text) {
+                let Ok((hash, _)) = parse_magnet(link) else { continue };
+                let waiting = self.dialogs.iter().any(|d| matches!(d, Dialog::Add { magnet, .. }
+                    if parse_magnet(magnet).is_ok_and(|m| m.0 == hash)));
+                if !waiting && !self.engine().contains(&hash) {
+                    self.add_source(link);
+                    new = true;
+                }
+            }
+        }
+        if new {
+            self.hidden = None;
+            show(ctx);
+        }
+    }
+
     /// Pedidos deixados por uma segunda abertura do programa.
     fn inbox(&mut self, ctx: &egui::Context) {
         let path = self.engine().dir.join(crate::INBOX);
-        let Ok(text) = std::fs::read_to_string(&path) else { return };
-        let _ = std::fs::remove_file(&path);
+        let taken = path.with_extension("lendo"); // tira da frente antes de ler, para não perder um pedido que chegue agora
+        if std::fs::rename(&path, &taken).is_err() { return; }
+        let Ok(text) = std::fs::read_to_string(&taken) else { return };
+        let _ = std::fs::remove_file(&taken);
         self.hidden = None;
         show(ctx);
         text.lines().filter(|l| !l.trim().is_empty()).for_each(|l| self.add_source(l));
@@ -981,6 +1020,12 @@ pub fn tray_status(rows: &[Row]) -> Vec<String> {
     let more = active(false).count().saturating_sub(5);
     if more > 0 { lines.push(format!("e mais {more}")); }
     lines
+}
+
+/// Só quando o texto copiado é formado por links magnet; um texto qualquer que cite um link não conta.
+pub fn magnet_lines(text: &str) -> Vec<&str> {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.len() <= 50 && lines.iter().all(|l| l.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("magnet:?"))) { lines } else { vec![] }
 }
 
 fn show(ctx: &egui::Context) {
@@ -1030,6 +1075,7 @@ impl eframe::App for App {
             return;
         }
         self.inbox(ctx);
+        self.copied(ctx);
         self.rows = self.engine().rows();
         self.rows.sort_by(|a, b| b.rec.added.cmp(&a.rec.added).then_with(|| a.rec.name.cmp(&b.rec.name)));
         let status = tray_status(&self.rows);

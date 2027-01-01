@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // sem janela preta
 
 mod engine;
+mod magnet;
+#[cfg(windows)]
+mod registry;
 mod startup;
 mod storage;
 mod tray;
@@ -54,6 +57,7 @@ fn run(renderer: eframe::Renderer, args: Vec<String>, dir: PathBuf, hidden: bool
         ui::setup(&cc.egui_ctx);
         let engine = engine::Engine::new(dir, false).map_err(|e| format!("{e:#}"))?;
         startup::refresh();
+        magnet::refresh();
         tray::start(&cc.egui_ctx);
         Ok(Box::new(ui::App::new(engine, args, hidden)))
     }))
@@ -79,7 +83,13 @@ fn main() -> ExitCode {
     };
     if matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
         if hidden { return ExitCode::SUCCESS; } // já está aberto; nada a mostrar
-        let _ = engine::atomic_write(&dir.join(INBOX), (args.join("\n") + "\n").as_bytes());
+        tray::allow_front();
+        // Acrescenta: dois links clicados em seguida não podem apagar um ao outro.
+        let sent = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(INBOX))
+            .and_then(|mut f| f.write_all((args.join("\n") + "\n").as_bytes()));
+        if let Err(e) = sent {
+            return fatal(&format!("O programa já está aberto, mas não consegui entregar o pedido a ele: {e}"));
+        }
         return ExitCode::SUCCESS;
     }
     let _ = std::fs::remove_file(dir.join(INBOX));

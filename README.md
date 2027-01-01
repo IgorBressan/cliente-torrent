@@ -11,6 +11,7 @@ Cliente de torrent para Windows que **continua os downloads já começados no uT
 
 - **Importa do uTorrent:** pastas, progresso, arquivos desmarcados, trackers, totais, rótulos e estado (ativo ou parado).
 - **Novos torrents:** arquivo `.torrent`, link magnet ou arrastar e soltar, com escolha dos arquivos.
+- **Links magnet:** opcionalmente, abre os que você clica no navegador e oferece os que você copia.
 - **Bandeja do sistema:** fechar a janela mantém os downloads; o ícone mostra o status e permite abrir ou sair.
 - **Iniciar com o Windows:** opcional, direto na bandeja.
 - **Disco desligado:** o torrent espera e continua sozinho quando o disco volta.
@@ -39,13 +40,22 @@ A pasta do uTorrent é apenas lida. Não use os mesmos torrents nos dois program
 
 Marque a opção em **Configurações** e salve. Se mudar o `.exe` de pasta, abra-o uma vez para atualizar o endereço.
 
+### Links magnet
+
+As duas opções ficam em **Configurações** e vêm desmarcadas. O programa sempre pede confirmação antes de baixar.
+
+- **Abrir aqui os links magnet clicados no navegador:** se outro programa já for o padrão, o Windows exige que você
+  faça a troca. O Cliente Torrent abre a tela certa; escolha-o para **MAGNET**. Ao desmarcar, o programa anterior volta.
+- **Oferecer os links magnet que eu copiar:** basta copiar o link em qualquer programa. Só textos formados por links
+  magnet são aproveitados; o resto é ignorado, e nada do que você copia é guardado ou enviado.
+
 ### Atualizar
 
 Escolha **Sair** na bandeja e substitua o `.exe`. A lista e o progresso são mantidos.
 
 ### Remover
 
-Desmarque **Iniciar com o Windows**, escolha **Sair**, apague o `.exe` e a pasta `%APPDATA%\ClienteTorrent`.
+Desmarque **Iniciar com o Windows** e **Abrir aqui os links magnet**, salve, escolha **Sair**, apague o `.exe` e a pasta `%APPDATA%\ClienteTorrent`.
 Os arquivos baixados não são apagados.
 
 ## Limites conhecidos
@@ -91,6 +101,8 @@ cargo test
 | `src/utorrent.rs` | leitura dos dados do uTorrent |
 | `src/tray.rs` | ícone da bandeja |
 | `src/startup.rs` | iniciar com o Windows |
+| `src/magnet.rs` | associação dos links magnet |
+| `src/registry.rs` | acesso ao registro do Windows |
 | `vendor/` | `librqbit-tracker-comms` 9.1.0 com uma correção para sistemas sem IPv6 (Apache-2.0) |
 
 Veja o que mudou em cada versão no [CHANGELOG](CHANGELOG.md).

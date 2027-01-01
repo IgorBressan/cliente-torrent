@@ -36,6 +36,8 @@ pub struct Config {
     pub tray: bool,
     /// O aviso de que o programa continua na bandeja já apareceu.
     pub tray_told: bool,
+    /// Oferecer os links magnet copiados em qualquer programa.
+    pub clipboard: bool,
 }
 
 impl Default for Config {
@@ -52,6 +54,7 @@ impl Default for Config {
             upnp: true,
             tray: true,
             tray_told: false,
+            clipboard: false,
         }
     }
 }

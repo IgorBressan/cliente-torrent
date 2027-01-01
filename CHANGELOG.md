@@ -1,5 +1,12 @@
 # Mudanças
 
+## 1.3.0
+
+- Opção de abrir no programa os links magnet clicados no navegador.
+- Opção de oferecer os links magnet copiados em qualquer programa.
+- Dois links abertos em seguida não se perdem mais.
+- A tela de configurações rola em janelas baixas.
+
 ## 1.2.0
 
 - Opção de iniciar com o Windows, direto na bandeja.

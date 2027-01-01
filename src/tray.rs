@@ -16,6 +16,9 @@ mod none {
     pub fn notice(_: &str) {}
     pub fn remove() {}
     pub fn finished() {}
+    pub fn allow_front() {}
+    pub fn watch(_: bool) {}
+    pub fn take_copied() -> Vec<String> { vec![] }
 }
 
 #[cfg(windows)]
@@ -29,8 +32,13 @@ mod win {
     use eframe::egui::Context;
     use parking_lot::Mutex;
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-        System::LibraryLoader::GetModuleHandleW,
+        Foundation::{HGLOBAL, HWND, LPARAM, LRESULT, POINT, WPARAM},
+        System::{
+            DataExchange::{AddClipboardFormatListener, CloseClipboard, GetClipboardData, OpenClipboard},
+            LibraryLoader::GetModuleHandleW,
+            Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+            Ole::CF_UNICODETEXT,
+        },
         UI::{Shell::*, WindowsAndMessaging::*},
     };
 
@@ -45,8 +53,36 @@ mod win {
     static SHOW: AtomicBool = AtomicBool::new(false);
     static LEAVE: AtomicBool = AtomicBool::new(false);
     static FINISHED: AtomicBool = AtomicBool::new(false);
+    /// Vigiar a área de transferência. Desligado, nada do que é copiado chega a ser lido.
+    static WATCH: AtomicBool = AtomicBool::new(false);
+    static COPIED: Mutex<Vec<String>> = Mutex::new(vec![]);
     /// Aviso do Windows de que a barra de tarefas foi recriada (o Explorer reiniciou).
     static RECREATED: AtomicU32 = AtomicU32::new(0);
+
+    /// O texto copiado, se for curto e começar como um link magnet.
+    unsafe fn clipboard(window: HWND) -> Option<String> {
+        unsafe {
+            // Copiado neste programa ("Copiar link magnet"): não oferece de volta.
+            let mut process = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
+            if process == std::process::id() { return None; }
+            // Quem copiou pode ainda estar com a área de transferência aberta.
+            if !(0..10).any(|_| OpenClipboard(window) != 0 || { std::thread::sleep(Duration::from_millis(20)); false }) { return None; }
+            let data = GetClipboardData(CF_UNICODETEXT as u32) as HGLOBAL;
+            let mut text = None;
+            if !data.is_null() {
+                let p = GlobalLock(data) as *const u16;
+                if !p.is_null() {
+                    let all = std::slice::from_raw_parts(p, (GlobalSize(data) / 2).min(65536));
+                    let end = all.iter().position(|c| *c == 0).unwrap_or(0);
+                    text = Some(String::from_utf16_lossy(&all[..end]));
+                    GlobalUnlock(data);
+                }
+            }
+            CloseClipboard();
+            text.filter(|t| t.trim_start().get(..8).is_some_and(|s| s.eq_ignore_ascii_case("magnet:?")))
+        }
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain([0]).collect()
@@ -117,6 +153,10 @@ mod win {
                     WM_RBUTTONUP => menu(window),
                     _ => {}
                 },
+                WM_CLIPBOARDUPDATE => if WATCH.load(SeqCst) && let Some(t) = clipboard(window) {
+                    COPIED.lock().push(t);
+                    if let Some(c) = CTX.get() { c.request_repaint(); }
+                },
                 // Pedido externo para encerrar o programa (taskkill, instaladores).
                 WM_CLOSE => ask(&LEAVE),
                 // O Windows está desligando: segura um instante para dar tempo de salvar.
@@ -150,6 +190,7 @@ mod win {
             }
             WINDOW.store(window, SeqCst);
             add(window);
+            AddClipboardFormatListener(window);
             let mut m = MSG::default();
             while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
                 DispatchMessageW(&m);
@@ -161,6 +202,10 @@ mod win {
     pub fn active() -> bool { ACTIVE.load(SeqCst) }
     pub fn take_show() -> bool { SHOW.swap(false, SeqCst) }
     pub fn take_quit() -> bool { LEAVE.swap(false, SeqCst) }
+    /// Deixa o programa já aberto vir para a frente desta segunda abertura.
+    pub fn allow_front() { unsafe { AllowSetForegroundWindow(ASFW_ANY); } }
+    pub fn watch(on: bool) { WATCH.store(on, SeqCst); }
+    pub fn take_copied() -> Vec<String> { std::mem::take(&mut *COPIED.lock()) }
     pub fn finished() { FINISHED.store(true, SeqCst) }
 
     pub fn status(lines: &[String]) {
